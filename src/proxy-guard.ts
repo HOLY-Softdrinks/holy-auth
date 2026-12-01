@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { getHubMeta, getHubUrl, isChildSessionEnabled } from './config'
+import { getHubMeta, getHubUrl, isChildSessionEnabled, isLocalDevEnvironment } from './config'
 import {
   HUB_CALLBACK_PATH,
   handleHubCallback,
@@ -45,7 +45,7 @@ export function createHubProxyGuard(options?: { publicPaths?: string[] }) {
 
   const guard = async (request: NextRequest) => {
     const { pathname } = request.nextUrl
-    const isSecure = request.nextUrl.protocol === 'https:'
+    const isSecure = isLocalDevEnvironment() ? request.nextUrl.protocol === 'https:' : true
 
     if (pathname === HUB_CALLBACK_PATH) {
       return handleHubCallback(request)

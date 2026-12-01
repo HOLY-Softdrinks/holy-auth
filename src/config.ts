@@ -43,12 +43,12 @@ export function isChildSessionEnabled(): boolean {
   return process.env.HOLY_AUTH_CHILD_SESSION !== '0'
 }
 
-// Why: local cookie names apply only off-platform in development (PLT-28).
+// Why: local cookie names include Vercel's development mode but exclude deployed environments (PLT-28).
 export function isLocalDevEnvironment(): boolean {
   return (
     process.env.NODE_ENV === 'development' &&
-    process.env.VERCEL === undefined &&
-    process.env.VERCEL_ENV === undefined
+    ((process.env.VERCEL === undefined && process.env.VERCEL_ENV === undefined) ||
+      process.env.VERCEL_ENV === 'development')
   )
 }
 

@@ -53,6 +53,11 @@ test('cookie names select the deployed or local family on every call', () => {
     ['development', '', undefined, false],
     ['development', undefined, '', false],
     ['development', undefined, 'preview', false],
+    ['development', '1', 'development', true],
+    ['development', undefined, 'development', true],
+    ['production', '1', 'development', false],
+    ['development', '1', 'preview', false],
+    ['development', '1', 'production', false],
     ['production', '1', 'production', false],
   ]) {
     for (const [key, value] of Object.entries({ NODE_ENV: nodeEnv, VERCEL: vercel, VERCEL_ENV: vercelEnv })) {
@@ -85,6 +90,16 @@ test('local issuance requires localhost or 127.0.0.1 and deployed issuance requi
   assert.equal(callback.isLocalDevRequest(new NextRequest('http://localhost/')), false)
   assert.equal(callback.resolveCookieEligibility(new NextRequest('http://child.example/')), null)
   assert.deepEqual(callback.resolveCookieEligibility(new NextRequest('https://child.example/')), { secure: true })
+  process.env.VERCEL_ENV = 'development'
+  for (const host of ['localhost', '127.0.0.1']) {
+    assert.equal(callback.isLocalDevRequest(new NextRequest(`http://${host}/`)), true)
+    assert.deepEqual(callback.resolveCookieEligibility(new NextRequest(`http://${host}/`)), { secure: false })
+  }
+  for (const environment of ['preview', 'production']) {
+    process.env.VERCEL_ENV = environment
+    assert.equal(callback.isLocalDevRequest(new NextRequest('http://localhost/')), false)
+    assert.equal(callback.resolveCookieEligibility(new NextRequest('http://localhost/')), null)
+  }
 })
 
 // Why: cookie deletions must reach the same scope as issuance in every handoff branch (PLT-28).
