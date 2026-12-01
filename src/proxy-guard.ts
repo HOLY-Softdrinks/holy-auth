@@ -24,7 +24,11 @@ export function createHubProxyGuard(options?: { publicPaths?: string[] }) {
 
   const isPublicPath = (pathname: string) =>
     publicPaths.some((publicPath) =>
-      publicPath === '/' ? pathname === '/' : pathname.startsWith(publicPath),
+      publicPath === '/'
+        ? pathname === '/'
+        : publicPath.endsWith('/')
+          ? pathname.startsWith(publicPath)
+          : pathname === publicPath || pathname.startsWith(`${publicPath}/`),
     )
 
   const loginRedirect = (request: NextRequest): NextResponse =>

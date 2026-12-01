@@ -46,6 +46,11 @@ const hubUser = await requireAppAccess()          // login + grant check, or red
 const supabase = createHubClient<Database>()      // your DB, RLS sees the Portal user
 ```
 
+Public paths match by segment: `/` matches only the root, while an entry such as
+`/login` matches `/login` and `/login/help`, but not `/login-extra`. An entry ending
+in `/` keeps prefix matching: `/docs/` matches any pathname starting with `/docs/`.
+An empty `publicPaths` list makes no paths public.
+
 ## Vercel previews (v0.4.0+)
 
 Preview deployments can't read the Hub cookie either. When `VERCEL_ENV=preview`, the
