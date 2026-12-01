@@ -7,8 +7,9 @@ import {
   isProdHandoffEnabled,
   redirectToDevHandoff,
   redirectToHubHandoff,
+  resolveCookieEligibility,
 } from './hub-callback'
-import { expireChildCookies, refreshChildSession } from './refresh-session'
+import { expireChildCookies, expireLegacyChildCookies, refreshChildSession } from './refresh-session'
 
 // Lightweight route protection for the child's proxy.ts (Next.js 16):
 //
@@ -42,7 +43,7 @@ export function createHubProxyGuard(options?: { publicPaths?: string[] }) {
       .some((cookie) => cookie.name.startsWith(`sb-${projectRef}-auth-token`))
   }
 
-  return async function proxy(request: NextRequest) {
+  const guard = async (request: NextRequest) => {
     const { pathname } = request.nextUrl
     const isSecure = request.nextUrl.protocol === 'https:'
 
@@ -96,5 +97,20 @@ export function createHubProxyGuard(options?: { publicPaths?: string[] }) {
     // 3/4. No Portal cookie either → dev/preview handoff, or Portal login.
     if (isDevHandoffRequest(request)) return finalize(redirectToDevHandoff(request))
     return finalize(loginRedirect(request))
+  }
+
+  return async function proxy(request: NextRequest) {
+    const response = await guard(request)
+    const eligibility = resolveCookieEligibility(request)
+    const { pathname } = request.nextUrl
+    // Why: carry legacy cleanup on the final response, including redirects (PLT-28).
+    if (isChildSessionEnabled() && eligibility && !pathname.startsWith('/_next') && !pathname.includes('.')) {
+      expireLegacyChildCookies(
+        response,
+        request.cookies.getAll().map((cookie) => cookie.name),
+        eligibility.secure,
+      )
+    }
+    return response
   }
 }

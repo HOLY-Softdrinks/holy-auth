@@ -18,6 +18,7 @@ mock.module(configUrl, {
   },
 })
 const { refreshChildSession } = await import(new URL('../src/refresh-session.ts', import.meta.url).href)
+const { createHubProxyGuard } = await import(new URL('../src/proxy-guard.ts', import.meta.url).href)
 
 const b64url = (text) => Buffer.from(text).toString('base64url')
 const now = () => Math.floor(Date.now() / 1000)
@@ -48,15 +49,15 @@ function fakeAuthServer({ token, user }) {
 }
 
 const childRequest = () =>
-  new NextRequest('http://localhost:3000/products', { headers: { cookie: `holy-app-auth=${OLD_COOKIE}` } })
+  new NextRequest('http://localhost:3000/products', { headers: { cookie: `holy-app-auth-local=${OLD_COOKIE}` } })
 const childCookieLines = (response) =>
-  response.headers.getSetCookie().filter((line) => line.startsWith('holy-app-auth'))
+  response.headers.getSetCookie().filter((line) => line.startsWith('holy-app-auth-local'))
 const USER = { id: 'user-1', aud: 'authenticated', role: 'authenticated' }
 
 // Reassemble the child session from name/value pairs (single cookie or numbered pieces).
 function decodeSession(pairs) {
-  const parts = pairs.filter(([name, value]) => /^holy-app-auth(\.\d+)?$/.test(name) && value)
-  const single = parts.find(([name]) => name === 'holy-app-auth')
+  const parts = pairs.filter(([name, value]) => /^holy-app-auth-local(\.\d+)?$/.test(name) && value)
+  const single = parts.find(([name]) => name === 'holy-app-auth-local')
   const joined = single
     ? single[1]
     : parts
@@ -87,7 +88,7 @@ test('a rate-limited refresh keeps the session cookie', async () => {
   const result = await refreshChildSession(request)
   assert.equal(result.outcome, 'unavailable')
   assert.deepEqual(childCookieLines(result.response), [])
-  assert.equal(request.cookies.get('holy-app-auth')?.value, OLD_COOKIE)
+  assert.equal(request.cookies.get('holy-app-auth-local')?.value, OLD_COOKIE)
   assert.equal(result.response.headers.get('x-middleware-request-x-holy-auth-session'), 'unavailable')
 })
 
@@ -98,7 +99,7 @@ test('a rejected refresh still clears the session', async () => {
   })
   const result = await refreshChildSession(childRequest())
   assert.equal(result.outcome, 'invalid')
-  assert.deepEqual(result.staleCookies, ['holy-app-auth'])
+  assert.deepEqual(result.staleCookies, ['holy-app-auth-local'])
 })
 
 // Why: the server has already rotated the token; dropping it signs the user out on the next renewal (CLA-21).
@@ -135,7 +136,7 @@ test('an incoming session marker is stripped', async () => {
     user: () => json(200, USER),
   })
   const request = new NextRequest('http://localhost:3000/products', {
-    headers: { cookie: `holy-app-auth=${OLD_COOKIE}`, 'x-holy-auth-session': 'unavailable' },
+    headers: { cookie: `holy-app-auth-local=${OLD_COOKIE}`, 'x-holy-auth-session': 'unavailable' },
   })
   const result = await refreshChildSession(request)
   assert.equal(result.outcome, 'refreshed')
@@ -156,12 +157,75 @@ test('a rejected session leaves no new cookie pieces behind', async () => {
   const request = childRequest()
   const result = await refreshChildSession(request)
   assert.equal(result.outcome, 'invalid')
-  assert.ok(result.staleCookies.includes('holy-app-auth.0'), `staleCookies: ${result.staleCookies}`)
-  assert.ok(result.staleCookies.includes('holy-app-auth.1'), `staleCookies: ${result.staleCookies}`)
+  assert.ok(result.staleCookies.includes('holy-app-auth-local.0'), `staleCookies: ${result.staleCookies}`)
+  assert.ok(result.staleCookies.includes('holy-app-auth-local.1'), `staleCookies: ${result.staleCookies}`)
   const lines = childCookieLines(result.response)
   for (const line of lines) {
-    assert.match(line, /^holy-app-auth(\.\d+)?=;/, `non-empty child cookie survived: ${line.slice(0, 40)}`)
+    assert.match(line, /^holy-app-auth-local(\.\d+)?=;/, `non-empty child cookie survived: ${line.slice(0, 40)}`)
     assert.match(line, /Max-Age=0/i)
   }
   for (const name of result.staleCookies) assert.ok(!request.cookies.get(name)?.value, `request still carries ${name}`)
+})
+
+// Why: the deployed cookie migration must preserve the 0.5.1 rate-limit behaviour (PLT-28).
+test('0.6.0 deployed cookies preserve the 0.5.1 rate-limit refusal through the proxy', async () => {
+  process.env.NODE_ENV = 'production'
+  process.env.VERCEL_ENV = 'production'
+  process.env.HOLY_AUTH_PROD_HANDOFF = '1'
+  try {
+    fakeAuthServer({
+      token: () => json(429, { error_code: 'over_request_rate_limit', msg: 'Request rate limit reached' }),
+      user: () => json(200, USER),
+    })
+    const request = new NextRequest('https://child.example/products', {
+      headers: { cookie: `__Host-holy-app-auth=${OLD_COOKIE}` },
+    })
+    const response = await createHubProxyGuard()(request)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('location'), null)
+    assert.deepEqual(response.headers.getSetCookie(), [])
+    assert.equal(request.cookies.get('__Host-holy-app-auth').value, OLD_COOKIE)
+    assert.equal(response.headers.get('x-middleware-request-x-holy-auth-session'), 'unavailable')
+  } finally {
+    isolate()
+    delete process.env.HOLY_AUTH_PROD_HANDOFF
+  }
+})
+
+// Why: real session-library writes and deletes must retain deployed cookie attributes (PLT-28).
+test('deployed session issuance and rejection clear base and chunks with matching attributes', async () => {
+  process.env.NODE_ENV = 'production'
+  try {
+    const big = session(now() + 3600, 'r-new')
+    big.user = { ...big.user, user_metadata: { pad: 'x'.repeat(5000) } }
+    fakeAuthServer({ token: () => json(200, big), user: () => json(200, USER) })
+    const request = () => new NextRequest('https://child.example/products', {
+      headers: { cookie: `__Host-holy-app-auth=${OLD_COOKIE}` },
+    })
+    const issued = await refreshChildSession(request())
+    assert.equal(issued.outcome, 'refreshed')
+    assert.ok(issued.response.cookies.get('__Host-holy-app-auth.0').value)
+    fakeAuthServer({
+      token: () => json(200, big),
+      user: () => json(401, { error_code: 'session_not_found', msg: 'Session not found' }),
+    })
+    const rejected = await refreshChildSession(request())
+    assert.equal(rejected.outcome, 'invalid')
+    for (const response of [issued.response, rejected.response]) {
+      for (const cookie of response.cookies.getAll()) {
+        assert.ok(cookie.name.startsWith('__Host-holy-app-auth'))
+        assert.equal(cookie.secure, true)
+        assert.equal(cookie.path, '/')
+        assert.equal(cookie.domain, undefined)
+        if (response === rejected.response) {
+          assert.equal(cookie.maxAge, 0)
+          assert.equal(cookie.value, '')
+        }
+      }
+    }
+    assert.deepEqual(rejected.response.cookies.getAll().map((cookie) => cookie.name).sort(),
+      issued.response.cookies.getAll().map((cookie) => cookie.name).sort())
+  } finally {
+    isolate()
+  }
 })

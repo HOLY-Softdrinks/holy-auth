@@ -32,7 +32,7 @@ const { getHubSessionResult } = await loadSource('hub-session')
 // Why: a second renewal after the proxy's was refused spends the same limit again (CLA-21).
 test('the page does not renew again after the proxy saw a refusal', async () => {
   let renewals = 0
-  boundary.cookies = [{ name: 'holy-app-auth', value: 'base64-x' }]
+  boundary.cookies = [{ name: 'holy-app-auth-local', value: 'base64-x' }]
   boundary.requestHeaders = { 'x-holy-auth-session': 'unavailable' }
   boundary.getSession = async () => {
     renewals += 1

@@ -43,6 +43,15 @@ export function isChildSessionEnabled(): boolean {
   return process.env.HOLY_AUTH_CHILD_SESSION !== '0'
 }
 
+// Why: local cookie names apply only off-platform in development (PLT-28).
+export function isLocalDevEnvironment(): boolean {
+  return (
+    process.env.NODE_ENV === 'development' &&
+    process.env.VERCEL === undefined &&
+    process.env.VERCEL_ENV === undefined
+  )
+}
+
 async function fetchHubMeta(): Promise<HubMeta> {
   const response = await fetch(`${getHubUrl()}/api/hub-meta`, {
     signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),

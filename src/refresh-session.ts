@@ -2,11 +2,13 @@ import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { isTransientAuthError } from './auth-error'
 import { getHubMeta } from './config'
+import { resolveCookieEligibility } from './hub-callback'
 import {
-  CHILD_COOKIE_NAME,
+  getChildCookieName,
   childCookieOptions,
   hasChildSessionCookie,
   isChildSessionCookie,
+  isLegacyChildSessionCookie,
   SESSION_STATE_HEADER,
 } from './session-cookie'
 
@@ -35,7 +37,7 @@ export type RefreshResult = {
 // this package had. See DECISION-2 in the feature doc.
 //
 // Because the child session is an independent refresh-token family
-// (CHILD_COOKIE_NAME, host-only), rotating it here never touches the Portal's
+// (environment-specific, host-only), rotating it here never touches the Portal's
 // shared token: no cross-app reuse-detection collision.
 //
 // Cookie writes are collected and applied once the outcome is known: the
@@ -59,7 +61,9 @@ export async function refreshChildSession(request: NextRequest): Promise<Refresh
     return { outcome: 'absent', response, staleCookies: [] }
   }
 
-  const isSecure = request.nextUrl.protocol === 'https:'
+  const eligibility = resolveCookieEligibility(request)
+  if (!eligibility) return { outcome: 'absent', response, staleCookies: [] }
+  const isSecure = eligibility.secure
   const meta = await getHubMeta()
   // Why: on a refused refresh auth-js deletes the session through setAll; decide
   // what to write only once the outcome is known (CLA-21). The library reads its
@@ -71,10 +75,10 @@ export async function refreshChildSession(request: NextRequest): Promise<Refresh
   }
 
   const supabase = createServerClient(meta.supabaseUrl, meta.supabaseAnonKey, {
-    cookieOptions: { name: CHILD_COOKIE_NAME, ...childCookieOptions(isSecure) },
+    cookieOptions: { name: getChildCookieName(), ...childCookieOptions(isSecure) },
     cookies: {
       getAll() {
-        return request.cookies.getAll()
+        return request.cookies.getAll().filter((cookie) => !isLegacyChildSessionCookie(cookie.name))
       },
       setAll(cookiesToSet, headers) {
         for (const cookie of cookiesToSet) pending.cookies.set(cookie.name, cookie)
@@ -155,4 +159,9 @@ export function expireChildCookies(
   for (const name of names) {
     response.cookies.set(name, '', options)
   }
+}
+
+// Why: pre-0.6.0 names are cleared without using their session values (PLT-28).
+export function expireLegacyChildCookies(response: NextResponse, names: string[], isSecure: boolean): void {
+  expireChildCookies(response, names.filter(isLegacyChildSessionCookie), isSecure)
 }

@@ -12,7 +12,7 @@ function callback(returnTo) {
   url.searchParams.set('state', 'abc')
   if (returnTo !== undefined) url.searchParams.set('return_to', returnTo)
   return handleHubCallback(
-    new NextRequest(url, { headers: { cookie: '__hub_dev_handoff_state=abc' } }),
+    new NextRequest(url, { headers: { cookie: 'hub-handoff-state-local=abc' } }),
   )
 }
 
