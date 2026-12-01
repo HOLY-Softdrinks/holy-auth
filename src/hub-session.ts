@@ -3,7 +3,7 @@ import { cookies, headers } from 'next/headers'
 import { isTransientAuthError } from './auth-error'
 import { getHubMeta, isChildSessionEnabled, type HubMeta } from './config'
 import { isProdHandoffEnabled } from './hub-callback'
-import { CHILD_COOKIE_NAME, hasChildSessionCookie, SESSION_STATE_HEADER } from './session-cookie'
+import { getChildCookieName, hasChildSessionCookie, isLegacyChildSessionCookie, SESSION_STATE_HEADER } from './session-cookie'
 
 export type HubUser = {
   id: string
@@ -28,9 +28,8 @@ export type HubSessionResult =
 type CookieStore = Awaited<ReturnType<typeof cookies>>
 type ReadResult = { status: 'active'; user: HubUser } | { status: 'none' } | { status: 'stale'; transient: boolean }
 
-// Reads a Hub session from a specific cookie. `cookieName` selects the child's
-// own session (CHILD_COOKIE_NAME) or, when omitted, the Portal's shared
-// `sb-<ref>-auth-token`. Read-only: this runs in Server Components, which
+// Why: select the app's environment-specific name or the Portal's shared cookie (PLT-28).
+// The default is `sb-<ref>-auth-token`. Read-only: this runs in Server Components, which
 // cannot write cookies, so `setAll` is a no-op. That is correct, not a bug —
 // the proxy (refreshChildSession) owns rotation, and getSession() itself
 // refreshes an expired token in-memory for this request. See DECISION-2.
@@ -50,7 +49,7 @@ async function readSession(
     ...(cookieName ? { cookieOptions: { name: cookieName } } : {}),
     cookies: {
       getAll() {
-        return cookieStore.getAll()
+        return cookieStore.getAll().filter((cookie) => !isLegacyChildSessionCookie(cookie.name))
       },
       setAll() {
         // Server Components can't write cookies; the proxy owns refresh.
@@ -116,7 +115,7 @@ export async function getHubSessionResult(): Promise<HubSessionResult> {
     if ((await headers()).get(SESSION_STATE_HEADER) === 'unavailable') {
       return { status: 'stale', transient: true }
     }
-    const child = await readSession(meta, cookieStore, true, CHILD_COOKIE_NAME)
+    const child = await readSession(meta, cookieStore, true, getChildCookieName())
     if (child.status === 'active') return child
     if (child.status === 'stale' && child.transient) return child
     // Non-transient child failure: fall through and try the shared cookie.

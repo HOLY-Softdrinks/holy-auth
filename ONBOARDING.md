@@ -1,5 +1,7 @@
 # Connect your app to the HOLY Portal
 
+In 0.6.0, deployed app sessions use `__Host-holy-app-auth` (including numbered chunks), and handoff cookies use `__Host-hub-handoff-state` and `__Host-hub-handoff-attempt`, with Secure, Path=/ and no Domain. Local development on localhost or 127.0.0.1 with NODE_ENV=development and either no Vercel markers or VERCEL_ENV=development uses `holy-app-auth-local`, `hub-handoff-state-local` and `hub-handoff-attempt-local`. Replace imports of the removed `CHILD_COOKIE_NAME` with `getChildCookieName()`, or use `hasChildSessionCookie(cookies)` for a presence check. Old `holy-app-auth` cookies and their numbered chunks are cleared by name and are never reused as sessions.
+
 The **HOLY Portal** (https://apps.holy.com) is the central login for internal HOLY apps. Your app stops
 running its own Google/OAuth login and instead **trusts the Portal**: people sign in once at the Portal,
 and your app receives a Portal-issued identity. The Portal decides **who may open your app** (a simple
@@ -203,7 +205,7 @@ anonymously (public repo), so no build-time secrets are needed.
 
 - **Your app holds its own session where the handoff runs (v0.5.0+: localhost, previews, and
   production with `HOLY_AUTH_PROD_HANDOFF=1`).** There your app holds its own Hub session
-  (`holy-app-auth`, refreshed by the proxy), independent of the Portal's. Without the production
+  (`__Host-holy-app-auth` when deployed, `holy-app-auth-local` locally, refreshed by the proxy), independent of the Portal's. Without the production
   handoff, production uses the Portal's shared session directly. Clearing your app's local session
   doesn't end the Portal session. If you build an app sign-out, call `signOut({ scope: 'local' })`;
   the default scope signs the person out of the Portal and every other app too.

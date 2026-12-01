@@ -9,7 +9,7 @@ export {
   type RefreshOutcome,
   type RefreshResult,
 } from './refresh-session'
-export { CHILD_COOKIE_NAME } from './session-cookie'
+export { getChildCookieName, hasChildSessionCookie } from './session-cookie'
 export {
   DEV_CALLBACK_PATH,
   HUB_CALLBACK_PATH,

@@ -1,5 +1,7 @@
 # @holy/auth
 
+In 0.6.0, deployed app sessions use `__Host-holy-app-auth` (including numbered chunks), and handoff cookies use `__Host-hub-handoff-state` and `__Host-hub-handoff-attempt`, with Secure, Path=/ and no Domain. Local development on localhost or 127.0.0.1 with NODE_ENV=development and either no Vercel markers or VERCEL_ENV=development uses `holy-app-auth-local`, `hub-handoff-state-local` and `hub-handoff-attempt-local`. Replace imports of the removed `CHILD_COOKIE_NAME` with `getChildCookieName()`, or use `hasChildSessionCookie(cookies)` for a presence check. Old `holy-app-auth` cookies and their numbered chunks are cleared by name and are never reused as sessions.
+
 HOLY fleet auth for child apps. No Google, no OAuth wiring — trust the Portal.
 
 **Connecting an app? Start with [ONBOARDING.md](./ONBOARDING.md)** — the step-by-step guide, with a
@@ -73,14 +75,14 @@ You do NOT need to run the Portal locally. With `NODE_ENV=development` on
 
 Keep `HUB_URL=https://apps.holy.com` in `.env.local` — same value as production.
 The token is single-use; the resulting localhost session is the child's own
-(`holy-app-auth`, host-only) and the **proxy refreshes it on every navigation**,
+(`holy-app-auth-local`, host-only) and the **proxy refreshes it on every navigation**,
 so it outlives the ~1h access-token lifetime and never interferes with your Portal
 session. Only confirm handoffs for apps you are running yourself.
 
 ## How the session works (v0.5.0+)
 
 Each child app holds its **own** Hub session in a host-only cookie named
-`holy-app-auth` — separate from the Portal's shared `sb-<ref>-auth-token` on
+`__Host-holy-app-auth` when deployed (`holy-app-auth-local` locally) — separate from the Portal's shared `sb-<ref>-auth-token` on
 `.apps.holy.com`. The proxy refreshes that child session (it's the only place
 Next.js lets you write cookies), using an independent refresh-token family, so a
 child never rotates the Portal's shared token. That's what stops the old

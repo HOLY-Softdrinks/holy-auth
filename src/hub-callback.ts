@@ -1,8 +1,20 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
-import { getAppSlug, getHubMeta, getHubUrl, isChildSessionEnabled } from './config'
+import {
+  getAppSlug,
+  getHubMeta,
+  getHubUrl,
+  isChildSessionEnabled,
+  isLocalDevEnvironment,
+} from './config'
 import { sanitizeReturnTo } from './return-path'
-import { CHILD_COOKIE_NAME, childCookieOptions } from './session-cookie'
+import {
+  childCookieOptions,
+  getChildCookieName,
+  handoffCookieNames,
+  handoffCookieOptions,
+  isLegacyChildSessionCookie,
+} from './session-cookie'
 
 // Hub-login handoff. The child app holds its OWN Supabase session (an
 // independent refresh-token family) so it can refresh without rotating the
@@ -28,20 +40,28 @@ const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1'])
 // when we redirect out, is echoed back by the Portal as `state`, and must
 // match — otherwise an attacker could hand a victim a token for the
 // ATTACKER's account and silently fix the victim's session onto it.
-const STATE_COOKIE = '__hub_dev_handoff_state'
+// Why: handoff names follow the same environment as session names (PLT-28).
 const STATE_TTL_SECONDS = 10 * 60
 
 // Redirect-loop guard for the SILENT production handoff. Without a confirm
 // screen to break the cycle, a persistently failing exchange would bounce a
 // user forever. We mark one attempt; a second arrival with the marker still set
 // goes to /login instead of re-entering the handoff.
-const ATTEMPT_COOKIE = '__hub_handoff_attempt'
 const ATTEMPT_TTL_SECONDS = 60
 
 export function isLocalDevRequest(request: NextRequest): boolean {
   return (
-    process.env.NODE_ENV === 'development' && LOCAL_HOSTNAMES.has(request.nextUrl.hostname)
+    isLocalDevEnvironment() && LOCAL_HOSTNAMES.has(request.nextUrl.hostname)
   )
+}
+
+// Why: local cookies are limited to loopback hosts; deployed cookies require HTTPS (PLT-28).
+export function resolveCookieEligibility(request: NextRequest): { secure: boolean } | null {
+  const isHttps = request.nextUrl.protocol === 'https:'
+  if (isLocalDevEnvironment()) {
+    return isLocalDevRequest(request) ? { secure: isHttps } : null
+  }
+  return isHttps ? { secure: true } : null
 }
 
 // Vercel preview deployments can't read the Hub cookie either (they live on
@@ -79,13 +99,26 @@ function isHandoffContext(request: NextRequest): boolean {
 }
 
 function setStateCookie(response: NextResponse, state: string, isSecure: boolean): void {
-  response.cookies.set(STATE_COOKIE, state, {
-    httpOnly: true,
-    sameSite: 'lax',
-    maxAge: STATE_TTL_SECONDS,
-    path: '/',
-    secure: isSecure,
-  })
+  response.cookies.set(
+    handoffCookieNames().state,
+    state,
+    handoffCookieOptions(isSecure, STATE_TTL_SECONDS),
+  )
+}
+
+// Why: handoff deletion requires the same attributes as issuance (PLT-28).
+function clearHandoffCookie(
+  response: NextResponse,
+  name: string,
+  isSecure: boolean,
+): void {
+  response.cookies.set(name, '', handoffCookieOptions(isSecure, 0))
+}
+
+// Why: requests outside the cookie context use the normal Portal login (PLT-28).
+function refuseHandoff(request: NextRequest, returnTo: string): NextResponse {
+  const target = new URL(returnTo, request.nextUrl.origin).toString()
+  return NextResponse.redirect(`${getHubUrl()}/login?next=${encodeURIComponent(target)}`)
 }
 
 // Start (or restart) the DEV/PREVIEW handoff: mint a state nonce, remember it in
@@ -97,17 +130,21 @@ export function redirectToDevHandoff(
   request: NextRequest,
   options?: { returnTo?: string; error?: string },
 ): NextResponse {
+  const returnTo = options?.returnTo ?? request.nextUrl.pathname + request.nextUrl.search
+  const eligibility = resolveCookieEligibility(request)
+  if (!eligibility) return refuseHandoff(request, returnTo)
+
   const state = crypto.randomUUID()
   const search = new URLSearchParams({
     next: `${request.nextUrl.origin}${HUB_CALLBACK_PATH}`,
-    return_to: options?.returnTo ?? request.nextUrl.pathname + request.nextUrl.search,
+    return_to: returnTo,
     app: getAppSlug(),
     state,
   })
   if (options?.error) search.set('error', options.error)
 
   const response = NextResponse.redirect(`${getHubUrl()}/dev-handoff?${search.toString()}`)
-  setStateCookie(response, state, request.nextUrl.protocol === 'https:')
+  setStateCookie(response, state, eligibility.secure)
   return response
 }
 
@@ -118,10 +155,13 @@ export function redirectToHubHandoff(
   request: NextRequest,
   options?: { returnTo?: string },
 ): NextResponse {
-  const isSecure = request.nextUrl.protocol === 'https:'
   const returnTo = options?.returnTo ?? request.nextUrl.pathname + request.nextUrl.search
+  const eligibility = resolveCookieEligibility(request)
+  if (!eligibility) return refuseHandoff(request, returnTo)
+  const isSecure = eligibility.secure
+  const names = handoffCookieNames()
 
-  if (request.cookies.get(ATTEMPT_COOKIE)?.value) {
+  if (request.cookies.get(names.attempt)?.value) {
     // We already tried a handoff this cycle and still have no child session —
     // stop looping and fall back to a normal login. `next` must be the sanitized
     // returnTo (the page the user wanted), NOT request.url: when we're reached
@@ -130,7 +170,7 @@ export function redirectToHubHandoff(
     const target = new URL(returnTo, request.nextUrl.origin).toString()
     const loginUrl = `${getHubUrl()}/login?next=${encodeURIComponent(target)}`
     const bail = NextResponse.redirect(loginUrl)
-    bail.cookies.set(ATTEMPT_COOKIE, '', { httpOnly: true, maxAge: 0, path: '/' })
+    clearHandoffCookie(bail, names.attempt, isSecure)
     return bail
   }
 
@@ -143,13 +183,7 @@ export function redirectToHubHandoff(
   })
   const response = NextResponse.redirect(`${getHubUrl()}/api/app-handoff?${search.toString()}`)
   setStateCookie(response, state, isSecure)
-  response.cookies.set(ATTEMPT_COOKIE, '1', {
-    httpOnly: true,
-    sameSite: 'lax',
-    maxAge: ATTEMPT_TTL_SECONDS,
-    path: '/',
-    secure: isSecure,
-  })
+  response.cookies.set(names.attempt, '1', handoffCookieOptions(isSecure, ATTEMPT_TTL_SECONDS))
   return response
 }
 
@@ -173,6 +207,11 @@ export async function handleHubCallback(request: NextRequest): Promise<NextRespo
   if (!isHandoffContext(request)) {
     return NextResponse.redirect(new URL('/', request.nextUrl.origin))
   }
+  // Why: the callback uses the same cookie context as issuance and renewal (PLT-28).
+  const eligibility = resolveCookieEligibility(request)
+  if (!eligibility) return NextResponse.redirect(new URL('/', request.nextUrl.origin))
+  const isSecure = eligibility.secure
+  const names = handoffCookieNames()
 
   const returnTo = sanitizeReturnTo(
     request.nextUrl.searchParams.get('return_to'),
@@ -183,27 +222,26 @@ export async function handleHubCallback(request: NextRequest): Promise<NextRespo
   if (!tokenHash) return restartHandoff(request, { returnTo, error: 'missing_token' })
 
   const state = request.nextUrl.searchParams.get('state')
-  const expectedState = request.cookies.get(STATE_COOKIE)?.value
+  const expectedState = request.cookies.get(names.state)?.value
   if (!state || !expectedState || state !== expectedState) {
     return restartHandoff(request, { returnTo, error: 'state_mismatch' })
   }
 
   const response = NextResponse.redirect(new URL(returnTo, request.nextUrl.origin))
-  response.cookies.set(STATE_COOKIE, '', { httpOnly: true, maxAge: 0, path: '/' })
+  clearHandoffCookie(response, names.state, isSecure)
   // Success clears the loop-guard marker so future navigations start clean.
-  response.cookies.set(ATTEMPT_COOKIE, '', { httpOnly: true, maxAge: 0, path: '/' })
+  clearHandoffCookie(response, names.attempt, isSecure)
 
   const meta = await getHubMeta()
-  const isSecure = request.nextUrl.protocol === 'https:'
   // Mint the session under the child's OWN cookie name (host-only), not the
   // Portal's shared `sb-<ref>-auth-token`. This is the session the proxy's
   // refreshChildSession() will later rotate — an independent refresh-token
   // family that never collides with the Portal's.
   const hubAuth = createServerClient(meta.supabaseUrl, meta.supabaseAnonKey, {
-    cookieOptions: { name: CHILD_COOKIE_NAME, ...childCookieOptions(isSecure) },
+    cookieOptions: { name: getChildCookieName(), ...childCookieOptions(isSecure) },
     cookies: {
       getAll() {
-        return request.cookies.getAll()
+        return request.cookies.getAll().filter((cookie) => !isLegacyChildSessionCookie(cookie.name))
       },
       setAll(cookiesToSet) {
         cookiesToSet.forEach(({ name, value, options }) =>

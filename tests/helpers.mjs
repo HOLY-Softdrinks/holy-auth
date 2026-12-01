@@ -13,6 +13,7 @@ export function isolate() {
   process.env.NODE_ENV = 'development'
   process.env.HUB_URL = 'http://127.0.0.1:1'
   process.env.APP_SLUG = 'test-app'
+  delete process.env.VERCEL
   delete process.env.VERCEL_ENV
   globalThis.fetch = async (input) => {
     boundary.fetchCalls.push(String(input))
@@ -38,14 +39,20 @@ async function installMocks() {
   })
   mock.module('@supabase/ssr', {
     exports: {
-      createServerClient: () => ({
-        auth: {
-          verifyOtp: async () => ({ error: boundary.verifyOtpError }),
-          getSession: async () =>
-            boundary.getSession ? boundary.getSession() : { data: { session: null }, error: null },
-          getUser: async () => ({ data: { user: null }, error: null }),
-        },
-      }),
+      createServerClient: (_url, _key, options) => {
+        boundary.clientOptions = options
+        return {
+          auth: {
+            verifyOtp: async () => {
+              if (boundary.verifyOtp) await boundary.verifyOtp(options)
+              return { error: boundary.verifyOtpError }
+            },
+            getSession: async () =>
+              boundary.getSession ? boundary.getSession() : { data: { session: null }, error: null },
+            getUser: async () => ({ data: { user: null }, error: null }),
+          },
+        }
+      },
     },
   })
   mock.module('next/headers.js', {
