@@ -1,5 +1,7 @@
 # @holy/auth
 
+In 0.6.1: Access check gives up after 5 seconds and reports a temporary error.
+
 In 0.6.0, deployed app sessions use `__Host-holy-app-auth` (including numbered chunks), and handoff cookies use `__Host-hub-handoff-state` and `__Host-hub-handoff-attempt`, with Secure, Path=/ and no Domain. Local development on localhost or 127.0.0.1 with NODE_ENV=development and either no Vercel markers or VERCEL_ENV=development uses `holy-app-auth-local`, `hub-handoff-state-local` and `hub-handoff-attempt-local`. Replace imports of the removed `CHILD_COOKIE_NAME` with `getChildCookieName()`, or use `hasChildSessionCookie(cookies)` for a presence check. Old `holy-app-auth` cookies and their numbered chunks are cleared by name and are never reused as sessions.
 
 HOLY fleet auth for child apps. No Google, no OAuth wiring — trust the Portal.
