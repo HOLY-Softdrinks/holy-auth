@@ -13,7 +13,7 @@ Installed as a git dependency (public repo — clones anonymously, no token need
 anywhere: local, Vercel, and GitHub Actions all just work):
 
 ```bash
-pnpm add "@holy/auth@github:HOLY-Softdrinks/holy-auth#semver:^0.5.0"
+pnpm add "@holy/auth@github:HOLY-Softdrinks/holy-auth#semver:^0.6.0"
 ```
 
 The package ships TypeScript source, so add it to `transpilePackages` in

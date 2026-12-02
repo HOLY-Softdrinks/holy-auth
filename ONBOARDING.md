@@ -42,7 +42,7 @@ Everything else below you do yourself.
 ## Step A — Install and wire `@holy/auth` (both paths)
 
 ```bash
-pnpm add "@holy/auth@github:HOLY-Softdrinks/holy-auth#semver:^0.2.0"
+pnpm add "@holy/auth@github:HOLY-Softdrinks/holy-auth#semver:^0.6.0"
 ```
 
 Public repo — clones with no token, in local dev, Vercel, and GitHub Actions alike.
