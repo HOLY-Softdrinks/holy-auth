@@ -60,7 +60,9 @@ Public repo — clones with no token, in local dev, Vercel, and GitHub Actions a
 - Protected pages (Server Components): `const hubUser = await requireAppAccess()` and add
   `export const dynamic = 'force-dynamic'`.
 - API routes / anywhere you must NOT redirect: `const result = await checkAppAccess()` and branch on
-  `result.status` (`authorized` / `unauthenticated` / `forbidden` / `error`).
+  `result.status` (`authorized` / `unauthenticated` / `stale` / `forbidden` / `error`): allow access
+  only on `authorized`; respond with HTTP 503 ("try again") on `stale` or `error`; send
+  `unauthenticated` users to sign-in and `forbidden` users to the no-access page.
 - Data access: `const supabase = createHubClient<Database>()` — talks to **your** Supabase,
   authenticated as the Portal user, so your RLS sees `auth.uid()` = the Portal uuid.
 

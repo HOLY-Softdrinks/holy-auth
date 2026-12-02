@@ -48,10 +48,16 @@ const hubUser = await requireAppAccess()          // login + grant check, or red
 const supabase = createHubClient<Database>()      // your DB, RLS sees the Portal user
 ```
 
+Never pass the user object returned by the server helpers to a Client Component or return it
+from a Server Action; pick only `id`, `email` and `fullName`.
+
 Public paths match by segment: `/` matches only the root, while an entry such as
 `/login` matches `/login` and `/login/help`, but not `/login-extra`. An entry ending
 in `/` keeps prefix matching: `/docs/` matches any pathname starting with `/docs/`.
 An empty `publicPaths` list makes no paths public.
+
+The library assumes Vercel hosting, where the platform sets the `Host` header; self-hosting
+needs a proxy that overwrites `Host`.
 
 ## Vercel previews (v0.4.0+)
 
@@ -73,6 +79,9 @@ You do NOT need to run the Portal locally. With `NODE_ENV=development` on
 3. The guard exchanges it at `/__hub/dev-callback` into an independent Hub session
    cookie on localhost, and drops you back on the page you wanted
 
+Local mode works only on `localhost` and `127.0.0.1`; any other host, such as a LAN address,
+uses the normal Portal sign-in.
+
 Keep `HUB_URL=https://apps.holy.com` in `.env.local` — same value as production.
 The token is single-use; the resulting localhost session is the child's own
 (`holy-app-auth-local`, host-only) and the **proxy refreshes it on every navigation**,
@@ -90,8 +99,11 @@ child never rotates the Portal's shared token. That's what stops the old
 
 - **Requires Next.js 16** (`proxy.ts`). On Next 15 the proxy file never runs, so
   the session can't refresh — the peer range is `next >=16` for this reason.
-- **Custom proxies:** call `refreshChildSession(request, response)` early in your
-  proxy (before returning) so the session refreshes. Route `HUB_CALLBACK_PATH`
+- **Custom proxies:** call `refreshChildSession(request)` early in your proxy
+  (before returning); it returns `{ outcome, response, staleCookies }`, where `outcome`
+  is the refresh result, `response` is a `NextResponse`, and `staleCookies` is a `string[]`
+  of cookie names to expire when the outcome is `invalid`. Return its `response`, or
+  carry its cookies and headers to the response you return. Route `HUB_CALLBACK_PATH`
   to `handleHubCallback`.
 - **Kill switch:** set `HOLY_AUTH_CHILD_SESSION=0` to disable the child-session
   path entirely and revert to reading the Portal's shared cookie.
