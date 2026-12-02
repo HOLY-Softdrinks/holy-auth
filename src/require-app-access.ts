@@ -32,6 +32,7 @@ export async function checkAppAccess(): Promise<AccessResult> {
 
   try {
     const response = await fetch(`${hubUrl}/api/access?app=${encodeURIComponent(appSlug)}`, {
+      signal: AbortSignal.timeout(5000),
       headers: { Authorization: `Bearer ${hubUser.accessToken}` },
       cache: 'no-store',
     })
